@@ -1,0 +1,789 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>USPS Dropbox Finder</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/exifr/dist/lite.umd.js"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #f4f6f8;
+      color: #333;
+    }
+
+    header {
+      background: #333366;
+      color: #fff;
+      padding: 16px 24px;
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.15);
+    }
+
+    header h1 {
+      font-size: 1.4rem;
+      font-weight: 600;
+      flex-shrink: 0;
+    }
+
+    header h1 span { color: #cc0000; }
+
+    .search-bar {
+      display: flex;
+      gap: 8px;
+      flex: 1;
+      max-width: 400px;
+    }
+
+    .search-bar input {
+      flex: 1;
+      padding: 10px 14px;
+      border: none;
+      border-radius: 6px;
+      font-size: 1rem;
+      outline: none;
+    }
+
+    .search-bar button, .add-btn {
+      padding: 10px 20px;
+      background: #cc0000;
+      color: #fff;
+      border: none;
+      border-radius: 6px;
+      font-size: 1rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.2s;
+      white-space: nowrap;
+    }
+
+    .search-bar button:hover, .add-btn:hover { background: #a30000; }
+    .search-bar button:disabled { background: #888; cursor: not-allowed; }
+
+    .add-btn {
+      background: #2e7d32;
+      margin-left: auto;
+      flex-shrink: 0;
+    }
+    .add-btn:hover { background: #1b5e20; }
+
+    #map {
+      width: 100%;
+      height: 50vh;
+      min-height: 300px;
+    }
+
+    #status {
+      text-align: center;
+      padding: 12px;
+      font-size: 0.95rem;
+      color: #555;
+    }
+
+    #status.error { color: #cc0000; font-weight: 600; }
+
+    #results {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+      gap: 16px;
+      padding: 16px 24px 32px;
+      max-width: 1400px;
+      margin: 0 auto;
+    }
+
+    .card {
+      background: #fff;
+      border-radius: 10px;
+      padding: 18px;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.1);
+      border-left: 4px solid #333366;
+      cursor: pointer;
+      transition: box-shadow 0.2s, transform 0.15s;
+    }
+
+    .card.community { border-left-color: #2e7d32; }
+
+    .card:hover {
+      box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+      transform: translateY(-2px);
+    }
+
+    .card-thumb {
+      width: 100%;
+      height: 140px;
+      object-fit: cover;
+      border-radius: 6px;
+      margin-bottom: 10px;
+    }
+
+    .card h3 {
+      font-size: 0.95rem;
+      margin-bottom: 8px;
+      color: #333366;
+    }
+
+    .card.community h3 { color: #2e7d32; }
+
+    .card p {
+      font-size: 0.85rem;
+      color: #555;
+      line-height: 1.5;
+    }
+
+    .card .distance {
+      display: inline-block;
+      margin-top: 8px;
+      background: #eef;
+      color: #333366;
+      padding: 3px 10px;
+      border-radius: 12px;
+      font-size: 0.8rem;
+      font-weight: 600;
+    }
+
+    .card.community .distance {
+      background: #e8f5e9;
+      color: #2e7d32;
+    }
+
+    .source-tag {
+      display: inline-block;
+      margin-top: 6px;
+      margin-left: 6px;
+      padding: 3px 8px;
+      border-radius: 12px;
+      font-size: 0.75rem;
+      font-weight: 600;
+    }
+    .source-tag.osm { background: #eef; color: #333366; }
+    .source-tag.community { background: #e8f5e9; color: #2e7d32; }
+
+    .popup-thumb {
+      width: 100%;
+      max-width: 200px;
+      height: 100px;
+      object-fit: cover;
+      border-radius: 4px;
+      margin-bottom: 6px;
+      display: block;
+    }
+
+    /* Modal */
+    .modal-overlay {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,0.5);
+      z-index: 1000;
+      align-items: center;
+      justify-content: center;
+      overflow-y: auto;
+    }
+    .modal-overlay.active { display: flex; }
+
+    .modal {
+      background: #fff;
+      border-radius: 12px;
+      padding: 28px;
+      width: 90%;
+      max-width: 480px;
+      box-shadow: 0 8px 32px rgba(0,0,0,0.25);
+      margin: 20px auto;
+    }
+
+    .modal h2 {
+      font-size: 1.2rem;
+      margin-bottom: 16px;
+      color: #333366;
+    }
+
+    .modal label {
+      display: block;
+      font-size: 0.85rem;
+      font-weight: 600;
+      margin-bottom: 4px;
+      color: #555;
+    }
+
+    .modal input, .modal textarea {
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px solid #ccc;
+      border-radius: 6px;
+      font-size: 0.95rem;
+      margin-bottom: 12px;
+      font-family: inherit;
+    }
+
+    .modal textarea { resize: vertical; min-height: 60px; }
+    .modal input:focus, .modal textarea:focus { outline: none; border-color: #333366; }
+
+    .modal-actions {
+      display: flex;
+      gap: 10px;
+      justify-content: flex-end;
+      margin-top: 4px;
+    }
+
+    .modal-actions button {
+      padding: 10px 20px;
+      border: none;
+      border-radius: 6px;
+      font-size: 0.95rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .btn-cancel {
+      background: #e0e0e0;
+      color: #333;
+    }
+    .btn-cancel:hover { background: #ccc; }
+
+    .btn-submit {
+      background: #2e7d32;
+      color: #fff;
+    }
+    .btn-submit:hover { background: #1b5e20; }
+    .btn-submit:disabled { background: #888; cursor: not-allowed; }
+
+    .modal .form-error {
+      color: #cc0000;
+      font-size: 0.85rem;
+      margin-bottom: 8px;
+      display: none;
+    }
+
+    /* Photo upload area */
+    .photo-upload-area {
+      border: 2px dashed #ccc;
+      border-radius: 8px;
+      padding: 24px;
+      text-align: center;
+      cursor: pointer;
+      transition: border-color 0.2s, background 0.2s;
+      margin-bottom: 12px;
+      position: relative;
+    }
+    .photo-upload-area:hover { border-color: #333366; background: #f8f8ff; }
+    .photo-upload-area.dragover { border-color: #2e7d32; background: #e8f5e9; }
+    .photo-upload-area .upload-text {
+      color: #888;
+      font-size: 0.9rem;
+    }
+    .photo-upload-area .upload-text strong {
+      color: #333366;
+      display: block;
+      font-size: 1rem;
+      margin-bottom: 4px;
+    }
+    .photo-upload-area input[type="file"] {
+      display: none;
+    }
+
+    .photo-preview {
+      display: none;
+      margin-bottom: 12px;
+      text-align: center;
+    }
+    .photo-preview img {
+      max-width: 100%;
+      max-height: 200px;
+      border-radius: 8px;
+      object-fit: cover;
+    }
+    .photo-preview .change-photo {
+      display: inline-block;
+      margin-top: 6px;
+      font-size: 0.8rem;
+      color: #333366;
+      cursor: pointer;
+      text-decoration: underline;
+    }
+
+    /* GPS status banner */
+    .gps-banner {
+      display: none;
+      padding: 10px 14px;
+      border-radius: 6px;
+      font-size: 0.85rem;
+      margin-bottom: 12px;
+      font-weight: 500;
+    }
+    .gps-banner.found {
+      display: block;
+      background: #e8f5e9;
+      color: #2e7d32;
+      border: 1px solid #a5d6a7;
+    }
+    .gps-banner.not-found {
+      display: block;
+      background: #fff3e0;
+      color: #e65100;
+      border: 1px solid #ffcc80;
+    }
+
+    @media (max-width: 600px) {
+      header { flex-direction: column; align-items: stretch; }
+      .search-bar { max-width: none; }
+      .add-btn { margin-left: 0; }
+      #results { padding: 12px; }
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1><span>USPS</span> Dropbox Finder</h1>
+  <div class="search-bar">
+    <input type="text" id="zipInput" placeholder="Enter zip code" maxlength="5" inputmode="numeric" />
+    <button id="searchBtn">Search</button>
+  </div>
+  <button class="add-btn" id="addBoxBtn">+ Add a Dropbox</button>
+</header>
+
+<div id="map"></div>
+<div id="status">Enter a zip code to find nearby USPS collection boxes.</div>
+<div id="results"></div>
+
+<!-- Add Dropbox Modal -->
+<div class="modal-overlay" id="addModal">
+  <div class="modal">
+    <h2>Add a Dropbox Location</h2>
+    <div class="form-error" id="formError"></div>
+
+    <!-- Photo upload -->
+    <label>Photo * (required)</label>
+    <div class="photo-upload-area" id="photoDropZone">
+      <input type="file" id="photoInput" accept="image/jpeg,image/png,image/webp,image/heic" />
+      <div class="upload-text">
+        <strong>Drop a photo here or click to browse</strong>
+        Take a photo of the dropbox with your phone for best results (includes GPS)
+      </div>
+    </div>
+    <div class="photo-preview" id="photoPreview">
+      <img id="previewImg" alt="Photo preview" />
+      <span class="change-photo" id="changePhoto">Change photo</span>
+    </div>
+
+    <!-- GPS status -->
+    <div class="gps-banner" id="gpsBanner"></div>
+
+    <!-- Address fields -->
+    <div id="addressFields">
+      <label for="boxAddress">Address *</label>
+      <input type="text" id="boxAddress" placeholder="123 Main St" />
+      <label for="boxCity">City *</label>
+      <input type="text" id="boxCity" placeholder="Springfield" />
+      <label for="boxState">State *</label>
+      <input type="text" id="boxState" placeholder="IL" maxlength="2" />
+    </div>
+
+    <label for="boxNotes">Notes (optional)</label>
+    <textarea id="boxNotes" placeholder="e.g. Inside Walgreens near entrance"></textarea>
+    <div class="modal-actions">
+      <button class="btn-cancel" id="cancelAdd">Cancel</button>
+      <button class="btn-submit" id="submitAdd" disabled>Submit</button>
+    </div>
+  </div>
+</div>
+
+<script>
+  const map = L.map("map").setView([39.8283, -98.5795], 4);
+  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+    maxZoom: 19,
+  }).addTo(map);
+
+  const markers = L.featureGroup().addTo(map);
+
+  const zipInput = document.getElementById("zipInput");
+  const searchBtn = document.getElementById("searchBtn");
+  const statusEl = document.getElementById("status");
+  const resultsEl = document.getElementById("results");
+
+  // Two marker icons
+  const osmIcon = L.divIcon({
+    className: "",
+    html: '<div style="background:#333366;color:#fff;width:28px;height:28px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:16px;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.3);">&#9993;</div>',
+    iconSize: [28, 28],
+    iconAnchor: [14, 14],
+    popupAnchor: [0, -16],
+  });
+
+  const communityIcon = L.divIcon({
+    className: "",
+    html: '<div style="background:#2e7d32;color:#fff;width:28px;height:28px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:16px;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.3);">&#9993;</div>',
+    iconSize: [28, 28],
+    iconAnchor: [14, 14],
+    popupAnchor: [0, -16],
+  });
+
+  searchBtn.addEventListener("click", doSearch);
+  zipInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") doSearch();
+  });
+
+  async function doSearch() {
+    const zip = zipInput.value.trim();
+    if (!/^\d{5}$/.test(zip)) {
+      statusEl.textContent = "Please enter a valid 5-digit zip code.";
+      statusEl.className = "error";
+      return;
+    }
+
+    searchBtn.disabled = true;
+    searchBtn.textContent = "Searching...";
+    statusEl.textContent = "Searching for collection boxes near " + zip + "...";
+    statusEl.className = "";
+    resultsEl.innerHTML = "";
+    markers.clearLayers();
+
+    try {
+      const res = await fetch("/api/collection-boxes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ zipCode: zip }),
+      });
+
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || "Server returned " + res.status);
+      }
+
+      const data = await res.json();
+      const boxes = data.collectionBoxes || [];
+
+      if (boxes.length === 0) {
+        statusEl.textContent = "No collection boxes found near zip code " + zip + ".";
+        statusEl.className = "error";
+        searchBtn.disabled = false;
+        searchBtn.textContent = "Search";
+        return;
+      }
+
+      statusEl.textContent = `Found ${boxes.length} collection box${boxes.length !== 1 ? "es" : ""} near ${zip}.`;
+
+      boxes.forEach((box) => {
+        const lat = box.latitude;
+        const lng = box.longitude;
+        const isCommunity = box.source === "community";
+        const icon = isCommunity ? communityIcon : osmIcon;
+        const times = formatTimes(box.collectionTimes);
+        const dist = box.distance ? box.distance.toFixed(2) + " mi" : "";
+
+        let title;
+        if (isCommunity) {
+          title = [box.address, box.city, box.state].filter(Boolean).join(", ");
+        } else {
+          title = `USPS Box (${lat.toFixed(5)}, ${lng.toFixed(5)})`;
+        }
+
+        const marker = L.marker([lat, lng], { icon }).addTo(markers);
+
+        // Popup content
+        let popupHtml = "";
+        if (isCommunity && box.photoUrl) {
+          popupHtml += `<img src="${box.photoUrl}" class="popup-thumb" alt="Dropbox photo" />`;
+        }
+        popupHtml += `<strong>${title}</strong>`;
+        if (isCommunity && box.notes) popupHtml += `<br><em>${box.notes}</em>`;
+        if (times) popupHtml += `<br>${times}`;
+        if (dist) popupHtml += `<br><em>${dist} away</em>`;
+        popupHtml += `<br><span style="font-size:0.8em;color:${isCommunity ? '#2e7d32' : '#333366'};">${isCommunity ? 'Community submitted' : 'OpenStreetMap'}</span>`;
+        marker.bindPopup(popupHtml, { maxWidth: 220 });
+
+        // Card
+        const card = document.createElement("div");
+        card.className = isCommunity ? "card community" : "card";
+
+        if (isCommunity && box.photoUrl) {
+          const thumb = document.createElement("img");
+          thumb.src = box.photoUrl;
+          thumb.alt = "Dropbox photo";
+          thumb.className = "card-thumb";
+          card.appendChild(thumb);
+        }
+
+        const titleEl = document.createElement("h3");
+        titleEl.textContent = title;
+        card.appendChild(titleEl);
+
+        if (isCommunity && box.notes) {
+          const p = document.createElement("p");
+          p.textContent = box.notes;
+          card.appendChild(p);
+        } else if (times) {
+          const p = document.createElement("p");
+          p.innerHTML = times;
+          card.appendChild(p);
+        } else {
+          const p = document.createElement("p");
+          p.style.color = "#999";
+          p.textContent = "Collection times not available";
+          card.appendChild(p);
+        }
+
+        if (dist) {
+          const span = document.createElement("span");
+          span.className = "distance";
+          span.textContent = dist;
+          card.appendChild(span);
+        }
+
+        const sourceTag = document.createElement("span");
+        sourceTag.className = isCommunity ? "source-tag community" : "source-tag osm";
+        sourceTag.textContent = isCommunity ? "Community" : "OSM";
+        card.appendChild(sourceTag);
+
+        card.addEventListener("click", () => {
+          map.setView([lat, lng], 17);
+          marker.openPopup();
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        });
+
+        resultsEl.appendChild(card);
+      });
+
+      map.fitBounds(markers.getBounds().pad(0.15));
+
+    } catch (err) {
+      console.error(err);
+      statusEl.textContent = err.message || "Error fetching results. Please try again.";
+      statusEl.className = "error";
+    } finally {
+      searchBtn.disabled = false;
+      searchBtn.textContent = "Search";
+    }
+  }
+
+  function formatTimes(times) {
+    if (!times) return "";
+    return times.replace(/;/g, " | ").replace(/,\s*/g, ", ");
+  }
+
+  // ---- Add Dropbox Modal ----
+  const addBoxBtn = document.getElementById("addBoxBtn");
+  const addModal = document.getElementById("addModal");
+  const cancelAdd = document.getElementById("cancelAdd");
+  const submitAdd = document.getElementById("submitAdd");
+  const formError = document.getElementById("formError");
+  const photoInput = document.getElementById("photoInput");
+  const photoDropZone = document.getElementById("photoDropZone");
+  const photoPreview = document.getElementById("photoPreview");
+  const previewImg = document.getElementById("previewImg");
+  const changePhoto = document.getElementById("changePhoto");
+  const gpsBanner = document.getElementById("gpsBanner");
+  const addressFields = document.getElementById("addressFields");
+
+  let selectedFile = null;
+  let detectedGps = null; // { latitude, longitude } or null
+
+  addBoxBtn.addEventListener("click", () => {
+    addModal.classList.add("active");
+  });
+
+  cancelAdd.addEventListener("click", closeModal);
+  addModal.addEventListener("click", (e) => {
+    if (e.target === addModal) closeModal();
+  });
+
+  function closeModal() {
+    addModal.classList.remove("active");
+    formError.style.display = "none";
+    resetPhotoState();
+    document.getElementById("boxAddress").value = "";
+    document.getElementById("boxCity").value = "";
+    document.getElementById("boxState").value = "";
+    document.getElementById("boxNotes").value = "";
+  }
+
+  function resetPhotoState() {
+    selectedFile = null;
+    detectedGps = null;
+    photoInput.value = "";
+    photoPreview.style.display = "none";
+    photoDropZone.style.display = "block";
+    gpsBanner.style.display = "none";
+    gpsBanner.className = "gps-banner";
+    submitAdd.disabled = true;
+    addressFields.querySelectorAll("input").forEach(i => { i.readOnly = false; });
+  }
+
+  // Click to browse
+  photoDropZone.addEventListener("click", () => photoInput.click());
+  changePhoto.addEventListener("click", () => {
+    resetPhotoState();
+    photoInput.click();
+  });
+
+  // File input change
+  photoInput.addEventListener("change", () => {
+    if (photoInput.files && photoInput.files[0]) {
+      handlePhotoSelected(photoInput.files[0]);
+    }
+  });
+
+  // Drag and drop
+  photoDropZone.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    photoDropZone.classList.add("dragover");
+  });
+  photoDropZone.addEventListener("dragleave", () => {
+    photoDropZone.classList.remove("dragover");
+  });
+  photoDropZone.addEventListener("drop", (e) => {
+    e.preventDefault();
+    photoDropZone.classList.remove("dragover");
+    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
+      handlePhotoSelected(e.dataTransfer.files[0]);
+    }
+  });
+
+  async function handlePhotoSelected(file) {
+    selectedFile = file;
+
+    // Show preview
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      previewImg.src = e.target.result;
+      photoPreview.style.display = "block";
+      photoDropZone.style.display = "none";
+    };
+    reader.readAsDataURL(file);
+
+    // Try to extract GPS from EXIF
+    gpsBanner.style.display = "none";
+    detectedGps = null;
+
+    try {
+      const gps = await exifr.gps(file);
+      if (gps && gps.latitude && gps.longitude) {
+        detectedGps = gps;
+        gpsBanner.className = "gps-banner found";
+        gpsBanner.textContent = `GPS found: ${gps.latitude.toFixed(5)}, ${gps.longitude.toFixed(5)}`;
+        gpsBanner.style.display = "block";
+
+        // Reverse-geocode to auto-fill address
+        try {
+          const revRes = await fetch(
+            `https://nominatim.openstreetmap.org/reverse?lat=${gps.latitude}&lon=${gps.longitude}&format=json`,
+            { headers: { "User-Agent": "USPSDropboxFinder/1.0" } }
+          );
+          const revData = await revRes.json();
+          const addr = revData.address || {};
+          const street = [addr.house_number, addr.road].filter(Boolean).join(" ");
+          const city = addr.city || addr.town || addr.village || addr.hamlet || "";
+          const state = addr.state || "";
+
+          document.getElementById("boxAddress").value = street;
+          document.getElementById("boxCity").value = city;
+          document.getElementById("boxState").value = state;
+          // Make address fields read-only when GPS provides the location
+          addressFields.querySelectorAll("input").forEach(i => { i.readOnly = true; });
+        } catch {
+          // Reverse-geocode failed — user can still submit with GPS coords
+        }
+
+        submitAdd.disabled = false;
+      } else {
+        showNoGps();
+      }
+    } catch {
+      showNoGps();
+    }
+  }
+
+  function showNoGps() {
+    detectedGps = null;
+    gpsBanner.className = "gps-banner not-found";
+    gpsBanner.textContent = "No GPS data in photo. Please enter the address manually.";
+    gpsBanner.style.display = "block";
+    addressFields.querySelectorAll("input").forEach(i => { i.readOnly = false; });
+    submitAdd.disabled = false;
+  }
+
+  submitAdd.addEventListener("click", async () => {
+    if (!selectedFile) {
+      formError.textContent = "A photo is required.";
+      formError.style.display = "block";
+      return;
+    }
+
+    const address = document.getElementById("boxAddress").value.trim();
+    const city = document.getElementById("boxCity").value.trim();
+    const state = document.getElementById("boxState").value.trim().toUpperCase();
+    const notes = document.getElementById("boxNotes").value.trim();
+
+    const gpsSource = detectedGps ? "exif" : "address";
+
+    if (gpsSource === "address" && (!address || !city || !state)) {
+      formError.textContent = "Address, city, and state are required when photo has no GPS data.";
+      formError.style.display = "block";
+      return;
+    }
+
+    submitAdd.disabled = true;
+    submitAdd.textContent = "Submitting...";
+    formError.style.display = "none";
+
+    try {
+      const formData = new FormData();
+      formData.append("photo", selectedFile);
+      formData.append("gpsSource", gpsSource);
+      formData.append("notes", notes);
+      if (gpsSource === "address") {
+        formData.append("address", address);
+        formData.append("city", city);
+        formData.append("state", state);
+      }
+
+      const res = await fetch("/api/add-box", {
+        method: "POST",
+        body: formData,
+      });
+
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || "Failed to add dropbox.");
+      }
+
+      const newBox = await res.json();
+
+      // Add marker to map immediately
+      const marker = L.marker([newBox.latitude, newBox.longitude], { icon: communityIcon }).addTo(markers);
+      let popupHtml = "";
+      if (newBox.photoUrl) {
+        popupHtml += `<img src="${newBox.photoUrl}" class="popup-thumb" alt="Dropbox photo" />`;
+      }
+      const displayTitle = [newBox.address, newBox.city, newBox.state].filter(Boolean).join(", ");
+      popupHtml += `<strong>${displayTitle}</strong>`;
+      if (notes) popupHtml += `<br><em>${notes}</em>`;
+      popupHtml += `<br><span style="font-size:0.8em;color:#2e7d32;">Community submitted</span>`;
+      marker.bindPopup(popupHtml, { maxWidth: 220 });
+
+      map.setView([newBox.latitude, newBox.longitude], 15);
+      marker.openPopup();
+
+      closeModal();
+      statusEl.textContent = "Dropbox added successfully!";
+      statusEl.className = "";
+
+    } catch (err) {
+      formError.textContent = err.message;
+      formError.style.display = "block";
+    } finally {
+      submitAdd.disabled = false;
+      submitAdd.textContent = "Submit";
+    }
+  });
+</script>
+
+</body>
+</html>
